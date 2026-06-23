@@ -48,16 +48,8 @@ add_action( 'wp_abilities_api_categories_init', 'aicb_register_ability_category'
 function aicb_sections_to_blocks( string $title, array $sections ): array {
 	$blocks = array();
 
-	// Add title as a Heading block (level 2) if present.
-	if ( '' !== $title ) {
-		$blocks[] = array(
-			'name'       => 'core/heading',
-			'attributes' => array(
-				'content' => $title,
-				'level'   => 2,
-			),
-		);
-	}
+	// Title is managed as post title in the editor and not duplicated as a block.
+	unset( $title );
 
 	// Convert each section into heading + paragraphs + optional list.
 	foreach ( $sections as $section ) {
@@ -65,33 +57,42 @@ function aicb_sections_to_blocks( string $title, array $sections ): array {
 			continue;
 		}
 
-		// Section heading.
 		$heading = isset( $section['heading'] ) ? trim( (string) $section['heading'] ) : '';
-		$level   = isset( $section['level'] ) ? absint( $section['level'] ) : 2;
-
-		if ( '' !== $heading ) {
-			$blocks[] = array(
-				'name'       => 'core/heading',
-				'attributes' => array(
-					'content' => $heading,
-					'level'   => ( 3 === $level ) ? 3 : 2,
-				),
-			);
+		if ( '' === $heading ) {
+			continue;
 		}
 
-		// Section paragraphs.
+		$paragraphs = array();
 		if ( isset( $section['paragraphs'] ) && is_array( $section['paragraphs'] ) ) {
 			foreach ( $section['paragraphs'] as $paragraph ) {
 				$clean = trim( (string) $paragraph );
 				if ( '' !== $clean ) {
-					$blocks[] = array(
-						'name'       => 'core/paragraph',
-						'attributes' => array(
-							'content' => $clean,
-						),
-					);
+					$paragraphs[] = $clean;
 				}
 			}
+		}
+
+		// Enforce coherent section shape: every section must include 1+ paragraphs.
+		if ( empty( $paragraphs ) ) {
+			continue;
+		}
+
+		$blocks[] = array(
+			'name'       => 'core/heading',
+			'attributes' => array(
+				'content' => $heading,
+				'level'   => 2,
+			),
+		);
+
+		// Section paragraphs.
+		foreach ( $paragraphs as $paragraph ) {
+			$blocks[] = array(
+				'name'       => 'core/paragraph',
+				'attributes' => array(
+					'content' => $paragraph,
+				),
+			);
 		}
 
 		// Section bullet points as a list block.
@@ -180,9 +181,7 @@ function aicb_normalize_structured_post( array $structured ): array {
 				? sanitize_text_field( (string) $section['heading'] )
 				: '';
 
-			$level = isset( $section['level'] ) && 3 === absint( $section['level'] )
-				? 3
-				: 2;
+			$level = 2;
 
 			$paragraphs = array();
 			if ( isset( $section['paragraphs'] ) && is_array( $section['paragraphs'] ) ) {
@@ -204,7 +203,7 @@ function aicb_normalize_structured_post( array $structured ): array {
 				}
 			}
 
-			if ( '' === $heading && empty( $paragraphs ) && empty( $bullet_points ) ) {
+			if ( '' === $heading || empty( $paragraphs ) ) {
 				continue;
 			}
 
@@ -247,10 +246,14 @@ function aicb_register_json_to_gutenberg_blocks_ability(): void {
 				'items' => array(
 					'type'       => 'object',
 					'properties' => array(
-						'heading'       => array( 'type' => 'string' ),
+						'heading'       => array(
+							'type'      => 'string',
+							'minLength' => 1,
+						),
 						'level'         => array( 'type' => 'integer' ),
 						'paragraphs'    => array(
 							'type'  => 'array',
+							'minItems' => 1,
 							'items' => array( 'type' => 'string' ),
 						),
 						'bullet_points' => array(

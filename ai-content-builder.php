@@ -379,7 +379,10 @@ final class AI_Content_Builder_Plugin {
 					'items' => array(
 						'type'       => 'object',
 						'properties' => array(
-							'heading'    => array( 'type' => 'string' ),
+							'heading'    => array(
+								'type'      => 'string',
+								'minLength' => 1,
+							),
 							'level'      => array(
 								// Some providers reject numeric enum values in response schemas.
 								// Keep this broad and enforce 2/3 server-side in normalization.
@@ -387,6 +390,7 @@ final class AI_Content_Builder_Plugin {
 							),
 							'paragraphs' => array(
 								'type'  => 'array',
+								'minItems' => 1,
 								'items' => array( 'type' => 'string' ),
 							),
 							'bullet_points' => array(
@@ -405,7 +409,7 @@ final class AI_Content_Builder_Plugin {
 		$structured_json = wp_ai_client_prompt(
 			"Convert the following transcript into a concise, blog-ready draft in $output_language.\n" .
 			"Return JSON with a post title and body sections.\n" .
-			"Each section must have: heading, level (2 or 3), and paragraphs (array).\n" .
+			"Each section must have: heading (non-empty string), level (2), and paragraphs (array with at least one paragraph).\n" .
 			"If useful, include bullet_points (array) for short actionable lists.\n" .
 			"Use short, clear headings and readable paragraph text.\n\n" .
 			"Transcript:\n" . $transcript
@@ -485,8 +489,8 @@ final class AI_Content_Builder_Plugin {
 	 * - title: string
 	 * - sections: array of {
 	 *     heading: string,
-	 *     level: 2|3,
-	 *     paragraphs: string[],
+	 *     level: 2,
+	 *     paragraphs: string[] (at least one item),
 	 *     bullet_points: string[]
 	 *   }
 	 *
@@ -514,9 +518,7 @@ final class AI_Content_Builder_Plugin {
 					? sanitize_text_field( (string) $section['heading'] )
 					: '';
 
-				$level = isset( $section['level'] ) && 3 === absint( $section['level'] )
-					? 3
-					: 2;
+				$level = 2;
 
 				$paragraphs = array();
 				if ( isset( $section['paragraphs'] ) && is_array( $section['paragraphs'] ) ) {
@@ -538,7 +540,7 @@ final class AI_Content_Builder_Plugin {
 					}
 				}
 
-				if ( '' === $heading && empty( $paragraphs ) && empty( $bullet_points ) ) {
+				if ( '' === $heading || empty( $paragraphs ) ) {
 					continue;
 				}
 
@@ -591,7 +593,7 @@ final class AI_Content_Builder_Plugin {
 					$sections[] = array(
 						'heading'    => 'Key Points',
 						'level'      => 2,
-						'paragraphs' => array(),
+						'paragraphs' => array( 'Key takeaways from this audio note:' ),
 						'bullet_points' => $key_point_bullets,
 					);
 				}
