@@ -290,7 +290,7 @@ function aicb_register_json_to_gutenberg_blocks_ability(): void {
 		'ai-content-builder/json-to-gutenberg-blocks',
 		array(
 			'category'            => 'content-generation',
-			'title'               => 'JSON to Gutenberg Blocks',
+			'label'               => 'JSON to Gutenberg Blocks',
 			'description'         => 'Converts AI-generated structured JSON content into Gutenberg-compatible block objects.',
 			'input_schema'        => $input_schema,
 			'output_schema'       => $output_schema,
