@@ -403,7 +403,7 @@
 				} );
 
 				// The endpoint returns structured data:
-				// { title, sections, content, transcript }.
+				// { title, sections, content, transcript, blocks }.
 				if ( ! response ) {
 					throw new Error( 'Empty response from server.' );
 				}
@@ -416,27 +416,46 @@
 					} );
 				}
 
-				// Preferred insertion path: section payload -> heading/paragraph/list blocks.
-				const normalizedSections = normalizeSectionsPayload( response.sections );
-				const structuredBlocks = buildBlocksFromSections( normalizedSections );
+				// Priority 1: WordPress 6.9+ Abilities API blocks.
+				// The server-side Ability converts structured JSON into native block descriptors,
+				// available in response.blocks. This is the most reliable path.
+				if ( Array.isArray( response.blocks ) && response.blocks.length ) {
+					const serverBlocks = response.blocks.map( function ( blockDescriptor ) {
+						if ( ! blockDescriptor || ! blockDescriptor.name ) {
+							return null;
+						}
+						return createBlock( blockDescriptor.name, blockDescriptor.attributes || {} );
+					} ).filter( function ( block ) {
+						return null !== block;
+					} );
 
-				// Fallback path still attempts structured block conversion from plain
-				// text before giving up to a single paragraph block.
-				const fallbackStructuredBlocks = buildBlocksFromFallbackContent( response.content );
-
-				if ( structuredBlocks.length ) {
-					insertBlocks( structuredBlocks );
-				} else if ( fallbackStructuredBlocks.length ) {
-					insertBlocks( fallbackStructuredBlocks );
-				} else if ( 'string' === typeof response.content && response.content.trim() ) {
-					// Last-resort fallback for legacy responses with no detectable structure.
-					insertBlocks(
-						createBlock( 'core/paragraph', {
-							content: response.content.trim(),
-						} )
-					);
+					if ( serverBlocks.length ) {
+						insertBlocks( serverBlocks );
+					} else {
+						throw new Error( 'Blocks returned by server were invalid or empty.' );
+					}
 				} else {
-					throw new Error( 'No usable content returned by server.' );
+					// Priority 2: Fallback to sections payload (custom REST endpoint or older servers).
+					const normalizedSections = normalizeSectionsPayload( response.sections );
+					const structuredBlocks = buildBlocksFromSections( normalizedSections );
+
+					// Priority 3: Fallback to plain text parsing when sections unavailable.
+					const fallbackStructuredBlocks = buildBlocksFromFallbackContent( response.content );
+
+					if ( structuredBlocks.length ) {
+						insertBlocks( structuredBlocks );
+					} else if ( fallbackStructuredBlocks.length ) {
+						insertBlocks( fallbackStructuredBlocks );
+					} else if ( 'string' === typeof response.content && response.content.trim() ) {
+						// Last-resort fallback for legacy responses with no detectable structure.
+						insertBlocks(
+							createBlock( 'core/paragraph', {
+								content: response.content.trim(),
+							} )
+						);
+					} else {
+						throw new Error( 'No usable content returned by server.' );
+					}
 				}
 
 				setNotice( {
