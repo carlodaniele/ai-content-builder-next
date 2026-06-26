@@ -49,12 +49,39 @@
 	const apiFetch = wp.apiFetch;
 
 	/**
+	 * Calls the preferred ability endpoint and falls back to the compatibility route
+	 * when the Abilities API endpoint is not registered on the site.
+	 *
+	 * @param {number} audioId Audio attachment ID.
+	 * @return {Promise<Object>} Parsed API response.
+	 */
+	async function requestGeneratedContent( audioId ) {
+		const requestArgs = {
+			method: 'POST',
+			headers: {
+				'X-WP-Nonce': AICBData.nonce,
+			},
+			data: {
+				audio_id: audioId,
+			},
+		};
+
+		try {
+			return await apiFetch( Object.assign( { path: AICBData.abilityRunPath }, requestArgs ) );
+		} catch ( error ) {
+			const isNoRoute = error && ( 'rest_no_route' === error.code || /No route was found/i.test( String( error.message || '' ) ) );
+			if ( ! isNoRoute || ! AICBData.legacyRestPath ) {
+				throw error;
+			}
+
+			return await apiFetch( Object.assign( { path: AICBData.legacyRestPath }, requestArgs ) );
+		}
+	}
+
+	/**
 	 * Converts API `sections` payload into native Gutenberg blocks.
 	 *
-	 * Expected section shape:
-	 * { heading: string, level: 2|3, paragraphs: string[], bullet_points?: string[] }
-	 *
-	 * @param {Array} sections Structured section array from the REST endpoint.
+	 * @param {Array} sections Structured section array from the endpoint.
 	 * @return {Array} Array of block objects ready for insertBlocks().
 	 */
 	function buildBlocksFromSections( sections ) {
@@ -160,53 +187,7 @@
 	}
 
 	/**
-	 * Normalizes uncertain `sections` payloads into an array.
-	 *
-	 * Some providers or middleware can return sections as a JSON string or
-	 * nested under an object. This helper makes block assembly resilient.
-	 *
-	 * @param {*} rawSections Raw `response.sections` value.
-	 * @return {Array} Safe section array (possibly empty).
-	 */
-	function normalizeSectionsPayload( rawSections ) {
-		if ( Array.isArray( rawSections ) ) {
-			return rawSections;
-		}
-
-		if ( rawSections && 'object' === typeof rawSections ) {
-			if ( Array.isArray( rawSections.sections ) ) {
-				return rawSections.sections;
-			}
-		}
-
-		if ( 'string' === typeof rawSections && rawSections.trim() ) {
-			try {
-				const parsed = JSON.parse( rawSections );
-				if ( Array.isArray( parsed ) ) {
-					return parsed;
-				}
-				if ( parsed && Array.isArray( parsed.sections ) ) {
-					return parsed.sections;
-				}
-			} catch ( error ) {
-				// Swallow parse errors and return an empty array below.
-			}
-		}
-
-		return [];
-	}
-
-	/**
 	 * Converts fallback plain text into Gutenberg blocks.
-	 *
-	 * This avoids the "single giant paragraph" output when `sections` are not
-	 * available but `content` still contains line breaks and bullet markers.
-	 *
-	 * Heuristics:
-	 * - Convert <br> tags to newlines.
-	 * - Split by blank lines into chunks.
-	 * - Interpret short first lines as headings.
-	 * - Convert lines starting with "- " into a list block.
 	 *
 	 * @param {string} rawContent Fallback content string from the API.
 	 * @param {Object} [options] Parser options.
@@ -373,7 +354,7 @@
 		};
 
 		/**
-		 * Sends the selected audio ID to the REST endpoint and inserts the
+		 * Sends the selected audio ID to the Abilities API endpoint and inserts the
 		 * generated content as structured blocks in the editor.
 		 *
 		 * The function is async so we can use await for the apiFetch call
@@ -389,21 +370,10 @@
 			setNotice( null );
 
 			try {
-				// POST to the PHP REST endpoint. AICBData.nonce is injected via
-				// wp_localize_script() and authenticates the request.
-				const response = await apiFetch( {
-					path: AICBData.restPath,
-					method: 'POST',
-					headers: {
-						'X-WP-Nonce': AICBData.nonce,
-					},
-					data: {
-						audio_id: audioId,
-					},
-				} );
+				const response = await requestGeneratedContent( audioId );
 
 				// The endpoint returns structured data:
-				// { title, sections, content, transcript, blocks }.
+				// { title, sections, blocks, transcript }.
 				if ( ! response ) {
 					throw new Error( 'Empty response from server.' );
 				}
@@ -416,9 +386,7 @@
 					} );
 				}
 
-				// Priority 1: WordPress 6.9+ Abilities API blocks.
-				// The server-side Ability converts structured JSON into native block descriptors,
-				// available in response.blocks. This is the most reliable path.
+				// Priority 1: server-generated Gutenberg block descriptors.
 				if ( Array.isArray( response.blocks ) && response.blocks.length ) {
 					const serverBlocks = response.blocks.map( function ( blockDescriptor ) {
 						if ( ! blockDescriptor || ! blockDescriptor.name ) {
@@ -435,26 +403,14 @@
 						throw new Error( 'Blocks returned by server were invalid or empty.' );
 					}
 				} else {
-					// Priority 2: Fallback to sections payload (custom REST endpoint or older servers).
-					const normalizedSections = normalizeSectionsPayload( response.sections );
-					const structuredBlocks = buildBlocksFromSections( normalizedSections );
+					// Defensive fallback: rebuild blocks from structured sections if needed.
+					const sections = Array.isArray( response.sections ) ? response.sections : [];
+					const sectionBlocks = buildBlocksFromSections( sections );
 
-					// Priority 3: Fallback to plain text parsing when sections unavailable.
-					const fallbackStructuredBlocks = buildBlocksFromFallbackContent( response.content );
-
-					if ( structuredBlocks.length ) {
-						insertBlocks( structuredBlocks );
-					} else if ( fallbackStructuredBlocks.length ) {
-						insertBlocks( fallbackStructuredBlocks );
-					} else if ( 'string' === typeof response.content && response.content.trim() ) {
-						// Last-resort fallback for legacy responses with no detectable structure.
-						insertBlocks(
-							createBlock( 'core/paragraph', {
-								content: response.content.trim(),
-							} )
-						);
+					if ( sectionBlocks.length ) {
+						insertBlocks( sectionBlocks );
 					} else {
-						throw new Error( 'No usable content returned by server.' );
+						throw new Error( 'No usable blocks returned by ability response.' );
 					}
 				}
 

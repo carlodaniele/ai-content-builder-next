@@ -192,10 +192,10 @@ function aicb_sections_to_blocks( string $title, array $sections ): array {
  *  4. Normalizes the output.
  *  5. Converts to Gutenberg blocks.
  *
- * @param array $args Ability arguments: {audio_id}.
- * @return array|WP_Error Array of blocks on success, WP_Error on failure.
+ * @param mixed $input Ability input: either {audio_id:int} or int.
+ * @return array<string,mixed>|WP_Error Structured payload on success, WP_Error on failure.
  */
-function aicb_audio_to_gutenberg_blocks_callback( array $args ) {
+function aicb_audio_to_gutenberg_blocks_callback( $input ) {
 	// Validate the WordPress AI Client is available.
 	if ( ! function_exists( 'wp_ai_client_prompt' ) ) {
 		return new \WP_Error(
@@ -205,20 +205,30 @@ function aicb_audio_to_gutenberg_blocks_callback( array $args ) {
 		);
 	}
 
-	// Validate audio_id parameter.
-	if ( ! isset( $args['audio_id'] ) ) {
+	// Respect the site-level AI kill-switch when available.
+	if ( function_exists( 'wp_supports_ai' ) && ! wp_supports_ai() ) {
 		return new \WP_Error(
-			'missing_audio_id',
-			'Missing required parameter: audio_id',
-			array( 'status' => 400 )
+			'ai_disabled',
+			'AI support is disabled on this site.',
+			array( 'status' => 403 )
 		);
 	}
 
-	$audio_id = absint( $args['audio_id'] );
+	// Handle input: could be array {audio_id: int} or direct int.
+	$audio_id = 0;
+	if ( is_array( $input ) && isset( $input['audio_id'] ) ) {
+		$audio_id = absint( $input['audio_id'] );
+	} elseif ( is_int( $input ) ) {
+		$audio_id = absint( $input );
+	} elseif ( is_numeric( $input ) ) {
+		$audio_id = absint( $input );
+	}
+
+	// Validate audio_id parameter.
 	if ( ! $audio_id ) {
 		return new \WP_Error(
-			'invalid_audio_id',
-			'Invalid audio ID.',
+			'missing_audio_id',
+			'Missing or invalid required parameter: audio_id',
 			array( 'status' => 400 )
 		);
 	}
@@ -369,42 +379,14 @@ function aicb_audio_to_gutenberg_blocks_callback( array $args ) {
 	// Convert to Gutenberg blocks.
 	$blocks = aicb_sections_to_blocks( $normalized['title'], $normalized['sections'] );
 
-	return $blocks;
-}
-
-
-/**
- * Converts structured JSON into Gutenberg blocks (REST endpoint helper).
- *
- * This is a backward-compatible helper function used by the REST endpoint.
- * It takes already-structured JSON (title + sections) and converts it to blocks.
- *
- * @param array $args Ability arguments: {title, sections}.
- * @return array|WP_Error Array of blocks on success, WP_Error on failure.
- */
-function aicb_json_to_gutenberg_blocks_callback( array $args ) {
-	// Validate required fields.
-	if ( ! isset( $args['title'], $args['sections'] ) ) {
-		return new \WP_Error(
-			'invalid_input',
-			'Missing required fields: title, sections',
-			array( 'status' => 400 )
-		);
-	}
-
-	// Normalize the input using the same logic as the custom REST endpoint.
-	$normalized = aicb_normalize_structured_post(
-		array(
-			'title'    => $args['title'],
-			'sections' => $args['sections'],
-		)
+	return array(
+		'title'      => $normalized['title'],
+		'sections'   => $normalized['sections'],
+		'blocks'     => $blocks,
+		'transcript' => $transcript,
 	);
-
-	// Convert to Gutenberg blocks.
-	$blocks = aicb_sections_to_blocks( $normalized['title'], $normalized['sections'] );
-
-	return $blocks;
 }
+
 
 /**
  * Normalizes AI output into a predictable title+sections shape.
@@ -498,20 +480,46 @@ function aicb_register_audio_to_gutenberg_blocks_ability(): void {
 		'required'   => array( 'audio_id' ),
 	);
 
-	// Output contract: returns an array of Gutenberg block objects.
+	// Output contract: structured payload for editor insertion.
 	$output_schema = array(
-		'type'  => 'array',
-		'items' => array(
-			'type'       => 'object',
-			'properties' => array(
-				'name'       => array( 'type' => 'string' ),
-				'attributes' => array( 'type' => 'object' ),
-				'innerBlocks' => array(
-					'type'  => 'array',
-					'items' => array( 'type' => 'object' ),
+		'type'       => 'object',
+		'properties' => array(
+			'title'      => array( 'type' => 'string' ),
+			'sections'   => array(
+				'type'  => 'array',
+				'items' => array(
+					'type'       => 'object',
+					'properties' => array(
+						'heading'       => array( 'type' => 'string' ),
+						'level'         => array( 'type' => 'integer' ),
+						'paragraphs'    => array(
+							'type'  => 'array',
+							'items' => array( 'type' => 'string' ),
+						),
+						'bullet_points' => array(
+							'type'  => 'array',
+							'items' => array( 'type' => 'string' ),
+						),
+					),
 				),
 			),
+			'blocks'     => array(
+				'type'  => 'array',
+				'items' => array(
+					'type'       => 'object',
+					'properties' => array(
+						'name'       => array( 'type' => 'string' ),
+						'attributes' => array( 'type' => 'object' ),
+						'innerBlocks' => array(
+							'type'  => 'array',
+							'items' => array( 'type' => 'object' ),
+						),
+					),
+				),
+			),
+			'transcript' => array( 'type' => 'string' ),
 		),
+		'required'   => array( 'title', 'sections', 'blocks', 'transcript' ),
 	);
 
 	// Register ability in the centralized WordPress registry.
