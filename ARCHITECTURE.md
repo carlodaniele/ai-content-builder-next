@@ -2,7 +2,7 @@
 
 ## High-Level Overview
 
-The AI Content Builder plugin follows a **three-tier architecture** that separates concerns and enables seamless WordPress version compatibility:
+The AI Content Builder New plugin follows a **three-tier architecture** that separates concerns and enables seamless WordPress version compatibility:
 
 ```
 ┌─────────────────────────────────────────────────────────────┐

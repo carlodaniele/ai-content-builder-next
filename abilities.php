@@ -2,7 +2,7 @@
 /**
  * Abilities API Registration
  *
- * Registers the AI Content Builder ability category and abilities on WordPress 6.9+.
+ * Registers the AI Content Builder New ability category and abilities on WordPress 6.9+.
  *
  * @package AI_Content_Builder
  */
@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Registers the ability category for AI Content Builder.
  *
  * Called on the wp_abilities_api_categories_init hook. This category organizes
- * all content-generation abilities provided by the plugin.
+ * all content-generation abilities provided by AI Content Builder New.
  *
  * @return void
  */
@@ -34,6 +34,65 @@ function aicb_register_ability_category(): void {
 	);
 }
 add_action( 'wp_abilities_api_categories_init', 'aicb_register_ability_category' );
+
+/**
+ * Gets the output language based on the site's default language setting.
+ *
+ * Maps WordPress locale codes to readable language names for AI prompts.
+ *
+ * @return string The output language (e.g., 'American English', 'Spanish', 'French').
+ */
+function aicb_get_output_language(): string {
+	$locale = get_locale();
+	
+	// Map common locales to language names
+	$language_map = array(
+		// English variants
+		'en_US' => 'American English',
+		'en_GB' => 'British English',
+		'en_AU' => 'Australian English',
+		'en_CA' => 'Canadian English',
+		'en_NZ' => 'New Zealand English',
+		'en_ZA' => 'South African English',
+		'en_IE' => 'Irish English',
+		// Spanish variants
+		'es_ES' => 'Spanish (Spain)',
+		'es_MX' => 'Spanish (Mexico)',
+		'es_AR' => 'Spanish (Argentina)',
+		'es_CO' => 'Spanish (Colombia)',
+		// Other languages
+		'fr_FR' => 'French',
+		'de_DE' => 'German',
+		'it_IT' => 'Italian',
+		'pt_BR' => 'Portuguese (Brazil)',
+		'pt_PT' => 'Portuguese (Portugal)',
+		'nl_NL' => 'Dutch',
+		'ja' => 'Japanese',
+		'zh_CN' => 'Simplified Chinese',
+		'zh_TW' => 'Traditional Chinese',
+	);
+	
+	// Return mapped language or extract base language from locale
+	if ( isset( $language_map[ $locale ] ) ) {
+		return $language_map[ $locale ];
+	}
+	
+	// Fallback: extract base language code (e.g., 'es' from 'es_MX')
+	$base_lang = substr( $locale, 0, 2 );
+	$base_map = array(
+		'en' => 'English',
+		'es' => 'Spanish',
+		'fr' => 'French',
+		'de' => 'German',
+		'it' => 'Italian',
+		'pt' => 'Portuguese',
+		'nl' => 'Dutch',
+		'ja' => 'Japanese',
+		'zh' => 'Chinese',
+	);
+	
+	return $base_map[ $base_lang ] ?? 'English';
+}
 
 /**
  * Converts normalized structured content into Gutenberg blocks.
@@ -124,10 +183,201 @@ function aicb_sections_to_blocks( string $title, array $sections ): array {
 }
 
 /**
- * Handles the json-to-gutenberg-blocks ability callback.
+ * Handles the audio-to-gutenberg-blocks ability callback.
  *
- * Validates input, normalizes structured content, converts to Gutenberg blocks,
- * and returns the block array.
+ * Orchestrates the full AI pipeline:
+ *  1. Retrieves and validates the audio attachment.
+ *  2. Transcribes the audio file using the WordPress AI Client.
+ *  3. Converts the transcript into structured blog post content.
+ *  4. Normalizes the output.
+ *  5. Converts to Gutenberg blocks.
+ *
+ * @param array $args Ability arguments: {audio_id}.
+ * @return array|WP_Error Array of blocks on success, WP_Error on failure.
+ */
+function aicb_audio_to_gutenberg_blocks_callback( array $args ) {
+	// Validate the WordPress AI Client is available.
+	if ( ! function_exists( 'wp_ai_client_prompt' ) ) {
+		return new \WP_Error(
+			'ai_client_unavailable',
+			'WordPress AI Client is not available. This plugin requires WordPress 7.0+.',
+			array( 'status' => 500 )
+		);
+	}
+
+	// Validate audio_id parameter.
+	if ( ! isset( $args['audio_id'] ) ) {
+		return new \WP_Error(
+			'missing_audio_id',
+			'Missing required parameter: audio_id',
+			array( 'status' => 400 )
+		);
+	}
+
+	$audio_id = absint( $args['audio_id'] );
+	if ( ! $audio_id ) {
+		return new \WP_Error(
+			'invalid_audio_id',
+			'Invalid audio ID.',
+			array( 'status' => 400 )
+		);
+	}
+
+	// Verify the ID belongs to a real media attachment.
+	$attachment = get_post( $audio_id );
+	if ( ! $attachment || 'attachment' !== $attachment->post_type ) {
+		return new \WP_Error(
+			'audio_not_found',
+			'Audio attachment not found.',
+			array( 'status' => 404 )
+		);
+	}
+
+	// Verify it's an audio file, not an image or document.
+	$mime_type = (string) get_post_mime_type( $audio_id );
+	if ( 0 !== strpos( $mime_type, 'audio/' ) ) {
+		return new \WP_Error(
+			'invalid_audio_type',
+			'Attachment must be an audio file.',
+			array( 'status' => 400 )
+		);
+	}
+
+	// Resolve the absolute server path of the uploaded file.
+	$audio_path = get_attached_file( $audio_id );
+	if ( ! $audio_path || ! file_exists( $audio_path ) ) {
+		return new \WP_Error(
+			'audio_path_missing',
+			'Audio file path not found on server.',
+			array( 'status' => 404 )
+		);
+	}
+
+	// Read raw bytes — required to encode the file for the multimodal AI prompt.
+	$audio_bytes = file_get_contents( $audio_path );
+	if ( false === $audio_bytes ) {
+		return new \WP_Error(
+			'audio_read_failed',
+			'Unable to read audio file.',
+			array( 'status' => 500 )
+		);
+	}
+
+	// Base64-encode so the binary data can be passed as a string.
+	$audio_base64 = base64_encode( $audio_bytes );
+
+	$output_language = aicb_get_output_language();
+
+	// ── Step 1: Transcribe the uploaded audio ────────────────────────────────
+	$transcription_builder = wp_ai_client_prompt(
+		"Transcribe this voice note accurately into $output_language. Return plain text only."
+	)
+		->with_file( $audio_base64, $mime_type )
+		->using_temperature( 0.1 );
+
+	if ( ! $transcription_builder->is_supported_for_text_generation() ) {
+		return new \WP_Error(
+			'no_supported_model',
+			'No configured AI model can process this request.',
+			array( 'status' => 400 )
+		);
+	}
+
+	$transcript = $transcription_builder->generate_text();
+	if ( is_wp_error( $transcript ) ) {
+		return $transcript;
+	}
+
+	$transcript = trim( (string) $transcript );
+	if ( '' === $transcript ) {
+		return new \WP_Error(
+			'empty_transcript',
+			'The AI provider returned an empty transcription.',
+			array( 'status' => 500 )
+		);
+	}
+
+	// ── Step 2: Convert transcript to structured post content ────────────────
+	$schema = array(
+		'type'       => 'object',
+		'properties' => array(
+			'title'    => array( 'type' => 'string' ),
+			'sections' => array(
+				'type'  => 'array',
+				'items' => array(
+					'type'       => 'object',
+					'properties' => array(
+						'heading'       => array(
+							'type'      => 'string',
+							'minLength' => 1,
+						),
+						'level'         => array( 'type' => 'integer' ),
+						'paragraphs'    => array(
+							'type'  => 'array',
+							'minItems' => 1,
+							'items' => array( 'type' => 'string' ),
+						),
+						'bullet_points' => array(
+							'type'  => 'array',
+							'items' => array( 'type' => 'string' ),
+						),
+					),
+					'required' => array( 'heading', 'level', 'paragraphs' ),
+				),
+			),
+		),
+		'required'   => array( 'title', 'sections' ),
+	);
+
+	$structured_json = wp_ai_client_prompt(
+		"Convert the following transcript into a concise, blog-ready draft in $output_language.\n" .
+		"Return JSON with a post title and body sections.\n" .
+		"Each section must have: heading (non-empty string), level (2), and paragraphs (array with at least one paragraph).\n" .
+		"If useful, include bullet_points (array) for short actionable lists.\n" .
+		"Use short, clear headings and readable paragraph text.\n\n" .
+		"Transcript:\n" . $transcript
+	)
+		->using_system_instruction( "You are a professional WordPress content editor. Always write in $output_language (use appropriate spelling, grammar, and conventions for that language variant)." )
+		->using_temperature( 0.4 )
+		->as_json_response( $schema )
+		->generate_text();
+
+	if ( is_wp_error( $structured_json ) ) {
+		return $structured_json;
+	}
+
+	$structured = json_decode( (string) $structured_json, true );
+	if ( ! is_array( $structured ) ) {
+		return new \WP_Error(
+			'invalid_ai_json',
+			'Could not parse structured AI response.',
+			array( 'status' => 500 )
+		);
+	}
+
+	// Normalize the output.
+	$normalized = aicb_normalize_structured_post( $structured );
+
+	if ( '' === $normalized['title'] && empty( $normalized['sections'] ) ) {
+		return new \WP_Error(
+			'empty_structured_content',
+			'The AI provider returned empty structured content.',
+			array( 'status' => 500 )
+		);
+	}
+
+	// Convert to Gutenberg blocks.
+	$blocks = aicb_sections_to_blocks( $normalized['title'], $normalized['sections'] );
+
+	return $blocks;
+}
+
+
+/**
+ * Converts structured JSON into Gutenberg blocks (REST endpoint helper).
+ *
+ * This is a backward-compatible helper function used by the REST endpoint.
+ * It takes already-structured JSON (title + sections) and converts it to blocks.
  *
  * @param array $args Ability arguments: {title, sections}.
  * @return array|WP_Error Array of blocks on success, WP_Error on failure.
@@ -223,53 +473,32 @@ function aicb_normalize_structured_post( array $structured ): array {
 }
 
 /**
- * Registers the json-to-gutenberg-blocks ability.
+ * Registers the audio-to-gutenberg-blocks ability.
  *
- * Called on the wp_abilities_api_init hook. This ability exposes the structured
- * content → Gutenberg blocks conversion as a registrable WordPress ability.
+ * Called on the wp_abilities_api_init hook. This ability exposes the complete audio
+ * transcription and content generation pipeline as a registrable WordPress ability.
  *
  * @return void
  */
-function aicb_register_json_to_gutenberg_blocks_ability(): void {
+function aicb_register_audio_to_gutenberg_blocks_ability(): void {
 	// Bail if the Abilities API is not available (requires WordPress 6.9+).
 	if ( ! function_exists( 'wp_register_ability' ) ) {
 		return;
 	}
 
-	// Input contract accepted by the ability runtime.
+	// Input contract: accepts an audio attachment ID.
 	$input_schema = array(
 		'type'       => 'object',
 		'properties' => array(
-			'title'    => array( 'type' => 'string' ),
-			'sections' => array(
-				'type'  => 'array',
-				'items' => array(
-					'type'       => 'object',
-					'properties' => array(
-						'heading'       => array(
-							'type'      => 'string',
-							'minLength' => 1,
-						),
-						'level'         => array( 'type' => 'integer' ),
-						'paragraphs'    => array(
-							'type'  => 'array',
-							'minItems' => 1,
-							'items' => array( 'type' => 'string' ),
-						),
-						'bullet_points' => array(
-							'type'  => 'array',
-							'items' => array( 'type' => 'string' ),
-						),
-					),
-					'required' => array( 'heading', 'level', 'paragraphs' ),
-				),
+			'audio_id' => array(
+				'type'        => 'integer',
+				'description' => 'The ID of the audio attachment to process and convert into Gutenberg blocks.',
 			),
 		),
-		'required'   => array( 'title', 'sections' ),
+		'required'   => array( 'audio_id' ),
 	);
 
-	// Output contract returned by the ability runtime.
-	// Each item is a Gutenberg block-like object.
+	// Output contract: returns an array of Gutenberg block objects.
 	$output_schema = array(
 		'type'  => 'array',
 		'items' => array(
@@ -287,27 +516,27 @@ function aicb_register_json_to_gutenberg_blocks_ability(): void {
 
 	// Register ability in the centralized WordPress registry.
 	wp_register_ability(
-		'ai-content-builder/json-to-gutenberg-blocks',
+		'ai-content-builder/audio-to-gutenberg-blocks',
 		array(
 			'category'            => 'content-generation',
-			'label'               => 'JSON to Gutenberg Blocks',
-			'description'         => 'Converts AI-generated structured JSON content into Gutenberg-compatible block objects.',
+			'label'               => 'Audio to Gutenberg Blocks',
+			'description'         => 'Transcribes audio and converts the content into WordPress Gutenberg-compatible block objects.',
 			'input_schema'        => $input_schema,
 			'output_schema'       => $output_schema,
-			'execute_callback'    => 'aicb_json_to_gutenberg_blocks_callback',
+			'execute_callback'    => 'aicb_audio_to_gutenberg_blocks_callback',
 			'permission_callback' => static function (): bool {
 				return current_user_can( 'edit_posts' );
 			},
 			'meta'                => array(
 				'show_in_rest' => true,
 				'annotations'  => array(
-					'readonly'     => true,
+					'readonly'     => false,
 					'destructive'  => false,
-					'idempotent'   => true,
-					'instructions' => 'Transforms structured content (title + sections with headings, paragraphs, and bullet points) into Gutenberg block objects.',
+					'idempotent'   => false,
+					'instructions' => 'Processes an audio attachment: transcribes it, generates structured blog content via AI, and returns Gutenberg-ready block objects.',
 				),
 			),
 		)
 	);
 }
-add_action( 'wp_abilities_api_init', 'aicb_register_json_to_gutenberg_blocks_ability' );
+add_action( 'wp_abilities_api_init', 'aicb_register_audio_to_gutenberg_blocks_ability' );

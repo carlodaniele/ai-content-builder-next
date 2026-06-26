@@ -1,4 +1,4 @@
-# AI Content Builder — End-to-End Test Plan
+# AI Content Builder New — End-to-End Test Plan
 
 ## System Requirements
 - WordPress 6.9+ (for Abilities API) or 6.8 (backward compatibility)

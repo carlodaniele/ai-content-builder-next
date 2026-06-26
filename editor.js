@@ -1,5 +1,5 @@
 /**
- * AI Content Builder — Gutenberg sidebar plugin.
+ * AI Content Builder New — Gutenberg sidebar plugin.
  *
  * Wrapped in an IIFE to avoid polluting the global scope.
  * The entire sidebar UI is built with native WordPress globals (wp.*),
@@ -336,7 +336,7 @@
 	/**
 	 * AIContentBuilderSidebar
 	 *
-	 * Renders the "AI Content Builder" sidebar panel inside the block editor.
+		 * Renders the "AI Content Builder New" sidebar panel inside the block editor.
 	 * Manages its own local state — no external store is needed for this plugin.
 	 */
 	function AIContentBuilderSidebar() {
@@ -484,7 +484,7 @@
 		return el(
 			Fragment,
 			null,
-			// Adds "AI Content Builder" to the editor's sidebar More menu (⋮).
+			// Adds "AI Content Builder New" to the editor's sidebar More menu (⋮).
 			el(
 				PluginSidebarMoreMenuItem,
 				{ target: 'ai-content-builder-sidebar' },
@@ -495,7 +495,7 @@
 				PluginSidebar,
 				{
 					name: 'ai-content-builder-sidebar',
-					title: 'AI Content Builder',
+					title: 'AI Content Builder New',
 				},
 				el(
 					PanelBody,

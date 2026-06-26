@@ -1,6 +1,6 @@
-# AI Content Builder
+# AI Content Builder New
 
-AI Content Builder is a lightweight WordPress 7.0 plugin that transforms uploaded audio voice notes into structured post content directly inside the Block Editor. It uses the native WordPress AI Client to transcribe audio and generate clean editorial output without hardcoded provider credentials.
+AI Content Builder New is a lightweight WordPress 7.0 plugin that transforms uploaded audio voice notes into structured post content directly inside the Block Editor. It uses the native WordPress AI Client to transcribe audio and generate clean editorial output without hardcoded provider credentials.
 
 ## Key Features
 

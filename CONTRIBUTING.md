@@ -1,4 +1,4 @@
-# Contributing to AI Content Builder
+# Contributing to AI Content Builder New
 
 Thank you for your interest in contributing to the AI Content Builder plugin! This document outlines the development workflow and guidelines.
 
