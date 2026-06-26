@@ -1,4 +1,4 @@
-# AI Content Builder New
+# AI Content Builder Next
 
 Plugin WordPress che converte un file audio in blocchi Gutenberg.
 

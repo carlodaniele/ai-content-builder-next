@@ -2,7 +2,7 @@
 /**
  * Abilities API Registration
  *
- * Registers the AI Content Builder New ability category and abilities on WordPress 6.9+.
+ * Registers the AI Content Builder Next ability category and abilities on WordPress 6.9+.
  *
  * @package AI_Content_Builder
  */
@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Registers the ability category for AI Content Builder.
  *
  * Called on the wp_abilities_api_categories_init hook. This category organizes
- * all content-generation abilities provided by AI Content Builder New.
+ * all content-generation abilities provided by AI Content Builder Next.
  *
  * @return void
  */
@@ -480,46 +480,23 @@ function aicb_register_audio_to_gutenberg_blocks_ability(): void {
 		'required'   => array( 'audio_id' ),
 	);
 
-	// Output contract: structured payload for editor insertion.
+	// Output contract (simplified): keep the same runtime payload shape but avoid
+	// over-constraining nested fields that can vary by provider response quality.
 	$output_schema = array(
 		'type'       => 'object',
 		'properties' => array(
 			'title'      => array( 'type' => 'string' ),
 			'sections'   => array(
 				'type'  => 'array',
-				'items' => array(
-					'type'       => 'object',
-					'properties' => array(
-						'heading'       => array( 'type' => 'string' ),
-						'level'         => array( 'type' => 'integer' ),
-						'paragraphs'    => array(
-							'type'  => 'array',
-							'items' => array( 'type' => 'string' ),
-						),
-						'bullet_points' => array(
-							'type'  => 'array',
-							'items' => array( 'type' => 'string' ),
-						),
-					),
-				),
+				'items' => array( 'type' => 'object' ),
 			),
 			'blocks'     => array(
 				'type'  => 'array',
-				'items' => array(
-					'type'       => 'object',
-					'properties' => array(
-						'name'       => array( 'type' => 'string' ),
-						'attributes' => array( 'type' => 'object' ),
-						'innerBlocks' => array(
-							'type'  => 'array',
-							'items' => array( 'type' => 'object' ),
-						),
-					),
-				),
+				'items' => array( 'type' => 'object' ),
 			),
 			'transcript' => array( 'type' => 'string' ),
 		),
-		'required'   => array( 'title', 'sections', 'blocks', 'transcript' ),
+		'required'   => array( 'blocks' ),
 	);
 
 	// Register ability in the centralized WordPress registry.

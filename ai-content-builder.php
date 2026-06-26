@@ -1,6 +1,6 @@
 <?php
 /**
- * Plugin Name: AI Content Builder New
+ * Plugin Name: AI Content Builder Next
  * Description: Gutenberg sidebar plugin that uploads audio and generates post content using the WordPress 7.0 AI Client.
  * Version: 1.0.0
  * Requires at least: 7.0
