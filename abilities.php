@@ -527,8 +527,8 @@ function aicb_register_audio_to_gutenberg_blocks_ability(): void {
 			'permission_callback' => static function (): bool {
 				return current_user_can( 'edit_posts' );
 			},
-			'show_in_rest'        => true,
 			'meta'                => array(
+				'show_in_rest' => true,
 				'annotations'  => array(
 					'readonly'     => false,
 					'destructive'  => false,
